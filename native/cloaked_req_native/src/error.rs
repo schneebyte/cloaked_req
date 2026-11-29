@@ -69,9 +69,7 @@ impl Encoder for NativeError {
                     .expect("error contains details")
                     .map_put("headers", headers.encode(env))
                     .expect("details is a map");
-                error
-                    .map_put("details", details)
-                    .expect("error is a map")
+                error.map_put("details", details).expect("error is a map")
             }
             None => error,
         }

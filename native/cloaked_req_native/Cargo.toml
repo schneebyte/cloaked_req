@@ -25,7 +25,7 @@ wreq-util = { version = "0.2.1", features = ["emulation-serde", "emulation-compr
 # Patch the shared crates.io source, including wreq-util's dependency,
 # so both crates use the same wreq types and implementation.
 [patch.crates-io]
-wreq = { git = "https://github.com/schneebyte/wreq.git", rev = "6f0aaf28a21d399408a9278870d4634824cdfa01" }
+wreq = { git = "https://github.com/schneebyte/wreq.git", rev = "76c30ddbf54157c15508a76d704d58e4ee8f318c" }
 
 [lints.rust]
 unsafe_code = "forbid"
