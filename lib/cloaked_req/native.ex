@@ -14,7 +14,6 @@ defmodule CloakedReq.Native do
     force_build: System.get_env("CLOAKED_REQ_BUILD") in ["1", "true"],
     nif_versions: ["2.17"],
     targets: ~w(
-      aarch64-apple-darwin
       aarch64-unknown-linux-gnu
       x86_64-unknown-linux-gnu
     )
