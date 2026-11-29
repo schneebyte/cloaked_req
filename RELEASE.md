@@ -12,6 +12,6 @@ The fork publishes GitHub release assets, not Hex packages. A single immutable G
 
 Do not reuse a version or replace existing release assets. If a release was created but publication or smoke testing failed, fix the problem and increment the version. If a build failed before the tag was created, the same version can be retried.
 
-Linux x86_64 and aarch64 binaries retain the glibc 2.34 floor. Apple Silicon binaries remain available for local development. For other platforms or for a development branch, explicitly use CLOAKED_REQ_BUILD=1 and install Rustler and the native toolchain.
+Future releases build only Linux x86_64 and aarch64 binaries, retaining the glibc 2.34 floor. Apple Silicon is not a precompiled release target. For other platforms or for a development branch, explicitly use CLOAKED_REQ_BUILD=1 and install Rustler and the native toolchain.
 
 There is no crates.io or Hex publishing step, no publishing token, and no workflow push to main.

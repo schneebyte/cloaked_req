@@ -63,13 +63,8 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
-            lib_ext: so
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
-            lib_ext: so
-          - target: aarch64-apple-darwin
-            runner: macos-15
-            lib_ext: dylib
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,7 +80,6 @@ jobs:
       # --- Linux dependencies ---
 
       - name: Install Linux build deps
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake perl libclang-dev
@@ -112,19 +106,14 @@ jobs:
 
       # The BEAM binds every symbol of a NIF when it loads it, and only the enif_* functions come from
       # the BEAM. Any other symbol that no library of the NIF defines fails the load. ldd -r binds the
-      # same way, and nm lists the symbols that macOS leaves to the load.
+      # same way.
       - name: Check that the NIF loads
         shell: bash
         env:
-          NIF: native/cloaked_req_native/target/${{ matrix.target }}/release/libcloaked_req_native.${{ matrix.lib_ext }}
+          NIF: native/cloaked_req_native/target/${{ matrix.target }}/release/libcloaked_req_native.so
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            REPORT="$(nm -m -u "$NIF")"
-            MISSING="$(grep 'dynamically looked up' <<< "$REPORT" | grep -v ' _enif_' || true)"
-          else
-            REPORT="$(ldd -r "$NIF" 2>&1)" || { echo "$REPORT"; exit 1; }
-            MISSING="$(grep -E 'not found|undefined symbol' <<< "$REPORT" | grep -v 'undefined symbol: enif_' || true)"
-          fi
+          REPORT="$(ldd -r "$NIF" 2>&1)" || { echo "$REPORT"; exit 1; }
+          MISSING="$(grep -E 'not found|undefined symbol' <<< "$REPORT" | grep -v 'undefined symbol: enif_' || true)"
           if [ -n "$MISSING" ]; then
             echo "$MISSING"
             echo "::error::The NIF does not load: it needs the libraries or symbols above"
@@ -132,7 +121,6 @@ jobs:
           fi
 
       - name: Check glibc floor
-        if: runner.os == 'Linux'
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -151,12 +139,10 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          LIB_EXT: ${{ matrix.lib_ext }}
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
           SRC_DIR="native/cloaked_req_native/target/${TARGET}/release"
-          SRC_NAME="libcloaked_req_native.${LIB_EXT}"
-          # rustler_precompiled requests the .so suffix on every platform (incl. macOS), so publish as .so
+          SRC_NAME="libcloaked_req_native.so"
           LIB_NAME="libcloaked_req_native-v${VERSION}-nif-${NIF_VERSION}-${TARGET}.so"
 
           # Rename to versioned name expected by rustler_precompiled
@@ -204,7 +190,7 @@ jobs:
           from pathlib import Path
 
           version = os.environ["VERSION"]
-          targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+          targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
           expected = sorted(f"libcloaked_req_native-v{version}-nif-2.17-{target}.so.tar.gz" for target in targets)
           archives = sorted(Path("artifacts").glob("*.tar.gz"))
           if [p.name for p in archives] != expected:

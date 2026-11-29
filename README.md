@@ -19,13 +19,12 @@ end
 
 The versioned Git release downloads a checksum-verified precompiled NIF for these targets. Use only a successfully published release tag; development branches need a source build.
 
-- `aarch64-apple-darwin`
 - `aarch64-unknown-linux-gnu`, glibc 2.34 or newer
 - `x86_64-unknown-linux-gnu`, glibc 2.34 or newer
 
 The release checks each Linux NIF and fails when it needs a glibc newer than 2.34.
 
-On any other platform, for example Intel macOS or Alpine (musl), build the NIF from source:
+For future releases, precompiled NIFs are Linux-only. On other platforms, including macOS and Alpine (musl), build the NIF from source:
 
 1. Add `{:rustler, "~> 0.38.0"}` to your deps.
 2. Install Rust 1.98 or newer, a C and C++ compiler, cmake, libclang, and git.
