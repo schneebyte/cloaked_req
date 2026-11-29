@@ -178,7 +178,7 @@ jobs:
     needs: [detect, build]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # push the checksum-bearing tag and publish the GitHub release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: # zizmor: ignore[artipacked] credentials are required to push the release tag
