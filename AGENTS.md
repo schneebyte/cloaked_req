@@ -28,7 +28,7 @@ The README describes the adapter and its options. This fork ships GitHub release
 
 ## Pitfalls
 
-- Release only with the manual workflow on main. The release tag includes the generated checksums; main is a development branch. Do not publish to Hex or reuse a release version. See [RELEASE.md](RELEASE.md).
+- Release only from main, by merging a version bump or manually dispatching the workflow. The release tag includes the generated checksums; main is a development branch. Do not publish to Hex or reuse a release version. See [RELEASE.md](RELEASE.md).
 - `native/cloaked_req_native/Cargo.toml` has its own version. Move it with `@version`.
 - A new build target goes into both the `targets:` list in `lib/cloaked_req/native.ex` and the build matrix in
   `.github/workflows/release.yml`. With only one of them, the release cannot load on that platform.

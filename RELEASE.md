@@ -6,7 +6,7 @@ The fork publishes GitHub release assets, not Hex packages. A single immutable G
 
 1. Bump the stable version in mix.exs and native/cloaked_req_native/Cargo.toml together; refresh Cargo.lock with Cargo. Do not use a prerelease suffix: RustlerPrecompiled forces source builds for prerelease versions.
 2. Run the normal source-build CI and merge to main. Enable GitHub Actions on the fork if necessary.
-3. Dispatch the Release workflow on main. It builds the supported platforms at the same source commit, checks linkage and the Linux glibc floor, packages NIFs, and computes SHA-256 checksums.
+3. Merging a version bump to main triggers the Release workflow. Alternatively dispatch it manually on main before the version has a tag. It builds the supported platforms at the same source commit, checks linkage and the Linux glibc floor, packages NIFs, and computes SHA-256 checksums.
 4. The publication job creates a release commit based on that source revision containing only the generated checksum file, tags it, and uploads the matching archives and SHA256SUMS. The tag is not a commit on main; main remains a development branch.
 5. The smoke job checks out that exact tag, loads the precompiled NIF with source compilation disabled, and exercises the Elixir-to-native proxy error tests. Only use the release after the whole workflow succeeds.
 
