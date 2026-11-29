@@ -11,7 +11,7 @@ defmodule CloakedReq.Native do
     crate: "cloaked_req_native",
     base_url: "https://github.com/rubas/cloaked_req/releases/download/v#{Mix.Project.config()[:version]}",
     version: Mix.Project.config()[:version],
-    force_build: System.get_env("CLOAKED_REQ_BUILD") in ["1", "true"],
+    force_build: true,
     nif_versions: ["2.17"],
     targets: ~w(
       aarch64-apple-darwin
@@ -90,6 +90,7 @@ defmodule CloakedReq.Native do
   @spec to_error_type(String.t()) :: Error.type()
   defp to_error_type("invalid_request"), do: :invalid_request
   defp to_error_type("transport_error"), do: :transport_error
+  defp to_error_type("proxy_connect_error"), do: :proxy_connect_error
   defp to_error_type("nif_panic"), do: :nif_panic
 
   defp nif_create_cookie_jar, do: :erlang.nif_error(:nif_not_loaded)

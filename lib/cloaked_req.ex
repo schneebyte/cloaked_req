@@ -99,10 +99,13 @@ defmodule CloakedReq do
   @doc """
   Runs the request through the native transport. Req calls this as the adapter.
 
-  A timeout, a refused connection, or a closed connection returns
-  `%Req.TransportError{}` with the reason `:timeout`, `:econnrefused`, or
-  `:closed`, so Req's `:retry` step treats it like a Finch failure. Every other
-  failure returns `%CloakedReq.AdapterError{}` and is not retried.
+  Proxy connection failures return `%CloakedReq.AdapterError{}` with error
+  type `:proxy_connect_error`, including CONNECT rejection metadata when
+  available. These are not automatically retried by Req.
+
+  Other timeouts, refused or closed connections return `%Req.TransportError{}`
+  with reason `:timeout`, `:econnrefused` or `:closed`, as before. Other failures
+  return `%CloakedReq.AdapterError{}`.
   """
   @spec run(Req.Request.t()) :: {Req.Request.t(), Req.Response.t() | Exception.t()}
   def run(%Req.Request{} = request) do

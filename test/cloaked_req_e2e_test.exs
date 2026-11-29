@@ -195,6 +195,42 @@ defmodule CloakedReq.E2ETest do
     assert raw =~ ~r/proxy-authorization:\s*Basic token/i
   end
 
+  test "CONNECT rejection preserves proxy status and raw repeated response headers" do
+    for status <- [407, 503] do
+      raw_value = <<0xE4>>
+      response = TestServer.build_response(status, [{"x-proxy-error", "first"}, {"x-proxy-error", raw_value}], "")
+      {proxy_url, server} = TestServer.start(response: response)
+      proxy_uri = URI.parse(proxy_url)
+
+      req =
+        [
+          url: "https://example.invalid/",
+          retry: false,
+          connect_options: [proxy: {:http, proxy_uri.host, proxy_uri.port, []}]
+        ]
+        |> Req.new()
+        |> CloakedReq.attach()
+
+      assert {:error, %AdapterError{error: %Error{type: :proxy_connect_error, details: details}}} =
+               Req.request(req)
+
+      assert details["status"] == status
+      assert details["phase"] == "connect_response"
+      assert details["kind"] == if(status == 407, do: "authentication_required", else: "rejected")
+      assert details["headers"]["x-proxy-error"] == ["first", raw_value]
+      assert TestServer.get_request(server) =~ "CONNECT example.invalid:443 HTTP/1.1"
+    end
+  end
+
+  test "a normal HTTP 407 remains a response" do
+    response = TestServer.build_response(407, [{"x-proxy-error", "origin"}], "origin body")
+    {url, _server} = TestServer.start(response: response)
+
+    req = [url: url, retry: false] |> Req.new() |> CloakedReq.attach()
+
+    assert {:ok, %Req.Response{status: 407, body: "origin body"}} = Req.request(req)
+  end
+
   test "binary non-UTF8 body is preserved through round-trip" do
     binary_body = <<0xFF, 0xFE, 0x00, 0x01, 0x80, 0xC0>> <> :crypto.strong_rand_bytes(122)
     response = TestServer.build_response(200, [{"content-type", "application/octet-stream"}], binary_body)

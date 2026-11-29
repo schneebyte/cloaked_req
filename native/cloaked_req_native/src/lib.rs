@@ -473,6 +473,36 @@ fn execute_request(
 }
 
 fn transport_error(message: &'static str, reason: &wreq::Error) -> NativeError {
+    // Do not collapse proxy failures to Req.TransportError: that would drop
+    // CONNECT metadata and allow Req to retry without consulting the caller.
+    if reason.is_proxy_connect()
+        || reason.is_proxy_auth()
+        || reason.proxy_connect_headers().is_some()
+    {
+        let status = reason.proxy_connect_status().map(|status| status.as_u16());
+        let kind = if reason.is_proxy_auth() {
+            "authentication_required"
+        } else if reason.proxy_connect_headers().is_some() {
+            "rejected"
+        } else {
+            transport_error_kind(reason).unwrap_or("connect_failed")
+        };
+        let phase = if reason.proxy_connect_headers().is_some() {
+            "connect_response"
+        } else {
+            "proxy_connect"
+        };
+        let error = NativeError::new(
+            "proxy_connect_error",
+            message,
+            json!({"status": status, "kind": kind, "phase": phase}),
+        );
+        return match reason.proxy_connect_headers() {
+            Some(headers) => error.with_proxy_headers(headers),
+            None => error,
+        };
+    }
+
     let mut details = json!({"reason": reason.to_string(), "debug": format!("{reason:?}")});
     if let Some(kind) = transport_error_kind(reason) {
         details["kind"] = json!(kind);
