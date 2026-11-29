@@ -6,6 +6,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.8.3] - Fork release
+
+- Use the wreq v0.16.5 fork and expose structured proxy CONNECT errors.
+- Publish precompiled NIFs and checksums from this fork via GitHub releases only.
+
 ## [0.8.2] - 25.11.2026
 
 ### Security

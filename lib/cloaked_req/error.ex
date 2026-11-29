@@ -1,12 +1,17 @@
 defmodule CloakedReq.Error do
   @moduledoc """
   Represents explicit error information returned by `CloakedReq`.
+
+  A `:proxy_connect_error` describes proxy connection setup, not an origin
+  HTTP response. Its details may include `"status"`, `"kind"`, `"phase"`,
+  and `"headers"` (a map of names to lists of raw binaries). The headers
+  are untrusted and may contain sensitive data; do not log them blindly.
   """
 
   @enforce_keys [:type, :message]
   defstruct [:type, :message, details: %{}]
 
-  @type type :: :invalid_request | :transport_error | :nif_panic
+  @type type :: :invalid_request | :transport_error | :proxy_connect_error | :nif_panic
 
   @type t :: %__MODULE__{
           type: type(),

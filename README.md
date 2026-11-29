@@ -3,21 +3,21 @@
 `cloaked_req` is a Req adapter on the Rust [`wreq`](https://docs.rs/wreq/latest/wreq/) crate. It sends each request
 with the TLS and HTTP/2 fingerprint of a real browser, and you keep the Req API.
 
-Docs: <https://hexdocs.pm/cloaked_req>
+This fork publishes its own GitHub releases, not Hex packages. See [RELEASE.md](RELEASE.md).
 
 ## Installation
 
 ```elixir
 def deps do
   [
-    {:cloaked_req, "~> 0.8.0"}
+    {:cloaked_req, github: "schneebyte/cloaked_req", tag: "v0.8.3"}
   ]
 end
 ```
 
 ### Precompiled NIFs
 
-The package downloads a precompiled NIF for these targets:
+The versioned Git release downloads a checksum-verified precompiled NIF for these targets. Use only a successfully published release tag; development branches need a source build.
 
 - `aarch64-apple-darwin`
 - `aarch64-unknown-linux-gnu`, glibc 2.34 or newer

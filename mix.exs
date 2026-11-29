@@ -1,7 +1,7 @@
 defmodule CloakedReq.MixProject do
   use Mix.Project
 
-  @version "0.8.2"
+  @version "0.8.3"
 
   @spec project() :: keyword()
   def project do
@@ -31,9 +31,9 @@ defmodule CloakedReq.MixProject do
     [
       main: "readme",
       extras: ["README.md", "CHANGELOG.md"],
-      source_url: "https://github.com/rubas/cloaked_req",
+      source_url: "https://github.com/schneebyte/cloaked_req",
       source_ref: "v#{@version}",
-      homepage_url: "https://github.com/rubas/cloaked_req"
+      homepage_url: "https://github.com/schneebyte/cloaked_req"
     ]
   end
 
@@ -47,7 +47,7 @@ defmodule CloakedReq.MixProject do
     [
       licenses: ["LGPL-3.0-or-later"],
       links: %{
-        "GitHub" => "https://github.com/rubas/cloaked_req",
+        "GitHub" => "https://github.com/schneebyte/cloaked_req",
         "HexDocs" => "https://hexdocs.pm/cloaked_req",
         "wreq" => "https://docs.rs/wreq/latest/wreq/"
       },
