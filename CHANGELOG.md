@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [Unreleased]
+## [0.8.4] - Fork release
+
+### Added
+
+- `:cacertfile` on `CloakedReq.attach/2` and `CloakedReq.Pool.new/1`: a PEM file of trust anchors that replaces the default roots, with chain and hostname verification kept. A request with it runs on a dedicated client outside the shared cache. Combining it with `insecure_skip_verify: true`, or setting it on a request through a pool, returns an `:invalid_request` error.
+- `:cacertfile` reads only a regular file of at most 1 MiB that holds nothing but PEM `CERTIFICATE` blocks and whitespace. Every certificate must parse. Errors never include the path. The path is trusted local configuration, never remote input.
+
+### Changed
 
 - Limit precompiled NIF releases to Linux x86_64 with glibc 2.34 or newer.
 

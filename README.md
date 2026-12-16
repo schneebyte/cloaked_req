@@ -58,6 +58,7 @@ request =
 | `:default_headers`      | boolean                     | `true`  | Send the profile's default headers            |
 | `:header_order`         | list of header names        | `nil`   | Wire order of the request headers             |
 | `:insecure_skip_verify` | boolean                     | `false` | Skip TLS certificate verification             |
+| `:cacertfile`           | path string                 | `nil`   | PEM file of roots that replace the defaults   |
 | `:local_address`        | IP string or IP tuple       | `nil`   | Source IP for outbound requests               |
 | `:max_body_size`        | pos_integer \| `:unlimited` | 10 MB   | Max request and response body size            |
 | `:pool`                 | `Pool.t()`                  | `nil`   | Dedicated client with its own connection pool |
@@ -125,6 +126,33 @@ Req.new(url: "https://example.com")
 |> CloakedReq.attach(local_address: {127, 0, 0, 1})
 ```
 
+### Private certificate authorities
+
+`:cacertfile` names a PEM file of trust anchors, for example the root CA of a private network or of a TLS-intercepting
+proxy. Its certificates replace the default roots; chain and hostname verification stay on. The file must be a regular
+file of at most 1 MiB that holds one or more `CERTIFICATE` blocks and only whitespace between them, so comments, private
+keys, and damaged blocks are errors. Any such problem is an `:invalid_request` error before a connection opens:
+`%CloakedReq.AdapterError{}` on a request, `{:error, %CloakedReq.Error{}}` from `CloakedReq.Pool.new/1`. The error
+details never include the path.
+
+```elixir
+Req.new(url: "https://internal.example/")
+|> CloakedReq.attach(cacertfile: "/etc/ssl/private-ca.pem")
+|> Req.get!()
+```
+
+A request with `:cacertfile` runs on a client of its own. That client stays out of the shared client cache, so its
+trust never reaches another request, and it opens a new connection for every request. For connection reuse, set
+`:cacertfile` on a pool: `CloakedReq.Pool.new(cacertfile: path)`. A pool reads the file once, when you build it. The
+roots also verify an HTTPS proxy.
+
+`:cacertfile` is trusted local configuration. Set it from your application's own config and never from a request
+parameter, a remote message, or other outside input, since the file decides which servers the client trusts.
+
+The adapter rejects a configuration it would otherwise follow only in part. `:cacertfile` with
+`insecure_skip_verify: true` is an error, because no roots matter without verification. `:cacertfile` on a request
+through a `:pool` is an error, because the pool fixes its roots when you build it.
+
 ### Errors and retries
 
 A timeout, a refused connection, or a closed connection returns `%Req.TransportError{}` with the reason `:timeout`, `:econnrefused`, or `:closed`, the same struct Req's own Finch adapter uses. Req's default `retry: :safe_transient` therefore retries it with the usual backoff. Every other failure, such as a TLS or DNS error, an invalid option, or a body over `:max_body_size`, returns `%CloakedReq.AdapterError{}` and is not retried.
@@ -169,10 +197,11 @@ Req.new(url: "https://example.com")
 |> Req.get!()
 ```
 
-A pool fixes its client when you build it. The pool sets the impersonation profile, TLS verification, and connect
-timeout. On a request through a pool, the adapter still validates `:impersonate`, `:insecure_skip_verify`, and the
-`:connect_options` timeout, but ignores them. The proxy, source address, headers, body, cookie jar, and receive timeout
-of each request still apply. Each pool keeps up to 20 idle connections per host.
+A pool fixes its client when you build it. The pool sets the impersonation profile, TLS verification and roots
+(`:cacertfile`), and connect timeout. On a request through a pool, the adapter still validates `:impersonate`,
+`:insecure_skip_verify`, and the `:connect_options` timeout, but ignores them. It rejects a request `:cacertfile`. The
+proxy, source address, headers, body, cookie jar, and receive timeout of each request still apply. Each pool keeps up to
+20 idle connections per host.
 
 The BEAM garbage-collects the client when nothing references the pool struct, and its idle connections close. A worker
 that crashes without a teardown cannot leak the pool. To change a pool's identity, for example after its proxy exit
