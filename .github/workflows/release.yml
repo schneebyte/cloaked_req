@@ -246,5 +246,5 @@ jobs:
           mix local.hex --force
           mix local.rebar --force
           mix deps.get
-      - name: Verify precompiled NIF and proxy errors
-        run: mix test test/cloaked_req_e2e_test.exs --warnings-as-errors
+      - name: Verify precompiled NIF, private roots and proxy errors
+        run: mix test test/cloaked_req_e2e_test.exs test/cloaked_req_cacertfile_test.exs --warnings-as-errors
