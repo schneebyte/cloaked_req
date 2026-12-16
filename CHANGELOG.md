@@ -6,7 +6,7 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
-- Limit future precompiled NIF releases to Linux x86_64 and ARM64.
+- Limit precompiled NIF releases to Linux x86_64 with glibc 2.34 or newer.
 
 ## [0.8.3] - Fork release
 

@@ -63,8 +63,6 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-22.04-arm
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,7 +188,7 @@ jobs:
           from pathlib import Path
 
           version = os.environ["VERSION"]
-          targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+          targets = ["x86_64-unknown-linux-gnu"]
           expected = sorted(f"libcloaked_req_native-v{version}-nif-2.17-{target}.so.tar.gz" for target in targets)
           archives = sorted(Path("artifacts").glob("*.tar.gz"))
           if [p.name for p in archives] != expected:
@@ -226,8 +224,6 @@ jobs:
         include:
           - target: x86_64-linux
             runner: ubuntu-latest
-          - target: aarch64-linux
-            runner: ubuntu-24.04-arm
     env:
       CLOAKED_REQ_BUILD: "false"
       RUSTLER_PRECOMPILED_FORCE_BUILD_ALL: "false"
