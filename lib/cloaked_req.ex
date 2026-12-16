@@ -16,6 +16,7 @@ defmodule CloakedReq do
   alias CloakedReq.Response
 
   @custom_req_options [
+    :cacertfile,
     :cookie_jar,
     :default_headers,
     :header_order,
@@ -47,6 +48,14 @@ defmodule CloakedReq do
     headers (Req keeps headers in a map, which loses order). Headers not in
     the list follow it
   - `:insecure_skip_verify` - boolean
+  - `:cacertfile` - path to a PEM file of trust anchors (at most 1 MiB, only
+    certificates). They replace the default roots for this request; chain and
+    hostname verification stay on. The request then runs on a client of its
+    own, outside the shared client cache, so its trust never reaches another
+    request and it reuses no connection. For connection reuse, build a
+    `CloakedReq.Pool` with `:cacertfile`. Cannot be combined with
+    `insecure_skip_verify: true` or with `:pool`. The path is trusted local
+    configuration: never take it from a request or other remote input
   - `:local_address` - outbound source IP as string, IPv4 tuple, or IPv6 tuple
   - `:max_body_size` - positive integer or `:unlimited` (default: 10 MB); caps
     both the request body (rejected before sending if larger) and the response
@@ -56,8 +65,9 @@ defmodule CloakedReq do
     pool's client governs the impersonation profile, TLS verification, and
     connect timeout, so per-request `:impersonate`, `:insecure_skip_verify`, and
     the `:connect_options` connect timeout are ignored (still validated if
-    given). The `:connect_options` proxy, `:local_address`, headers, body,
-    `:cookie_jar`, and `:receive_timeout` still apply per request.
+    given). A per-request `:cacertfile` is rejected; set it on the pool. The
+    `:connect_options` proxy, `:local_address`, headers, body, `:cookie_jar`,
+    and `:receive_timeout` still apply per request.
 
   ## Examples
 

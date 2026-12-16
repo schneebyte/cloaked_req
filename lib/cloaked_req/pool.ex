@@ -11,12 +11,14 @@ defmodule CloakedReq.Pool do
   opened for one is never reused for another.
 
   The pool fixes the client at build time: when a request runs through a pool,
-  the pool's client governs the impersonation profile, TLS verification, and
-  connect timeout, so per-request `:impersonate`, `:insecure_skip_verify`, and
-  the `:connect_options` connect timeout do not change the client (they are
-  still validated if given, but ignored). Per-request proxy, source address,
-  headers, body, cookie jar, and the receive timeout still apply. Each pool
-  keeps up to 20 idle connections per host.
+  the pool's client governs the impersonation profile, TLS verification and
+  trust anchors, and connect timeout, so per-request `:impersonate`,
+  `:insecure_skip_verify`, and the `:connect_options` connect timeout do not
+  change the client (they are still validated if given, but ignored). A
+  per-request `:cacertfile` is rejected instead, because ignoring it would
+  verify against different roots than the request names. Per-request proxy,
+  source address, headers, body, cookie jar, and the receive timeout still
+  apply. Each pool keeps up to 20 idle connections per host.
 
   The client is garbage-collected by the BEAM when the `Pool` struct is no
   longer referenced, so its idle connections close on their own. A worker that
@@ -29,6 +31,12 @@ defmodule CloakedReq.Pool do
 
   - `:impersonate` - profile atom (e.g. `:chrome_136`); `nil` for none
   - `:insecure_skip_verify` - boolean, default `false`
+  - `:cacertfile` - path to a PEM file of trust anchors (at most 1 MiB, only
+    certificates). They replace the default roots for this pool; chain and
+    hostname verification stay on. It applies to the TLS of an HTTPS proxy as
+    well. The pool reads the file once, when it is built. Cannot be combined
+    with `insecure_skip_verify: true`. The path is trusted local configuration:
+    never take it from a request or other remote input
   - `:connect_timeout` - socket connect timeout in milliseconds, default 30_000
   - `:pool_idle_timeout` - how long an idle connection is kept before it is
     closed, in milliseconds; `nil` (the default) uses wreq's own default
@@ -84,12 +92,14 @@ defmodule CloakedReq.Pool do
     with {:ok, options} <- validate_options(options),
          {:ok, emulation} <- Request.normalize_impersonate(options[:impersonate]),
          {:ok, insecure_skip_verify} <- Request.normalize_insecure_skip_verify(options[:insecure_skip_verify]),
+         {:ok, ca_certs} <- Request.normalize_cacertfile(options[:cacertfile], insecure_skip_verify),
          {:ok, connect_timeout} <- Request.normalize_connect_timeout(options[:connect_timeout], "connect_timeout"),
          {:ok, pool_idle_timeout} <- normalize_pool_idle_timeout(options[:pool_idle_timeout]),
          {:ok, ref} <-
            Native.new_pool(%{
              emulation: emulation,
              insecure_skip_verify: insecure_skip_verify,
+             ca_certs: ca_certs,
              connect_timeout_ms: connect_timeout,
              pool_idle_timeout_ms: pool_idle_timeout
            }) do
@@ -124,6 +134,7 @@ defmodule CloakedReq.Pool do
            |> Keyword.validate(
              impersonate: nil,
              insecure_skip_verify: false,
+             cacertfile: nil,
              connect_timeout: 30_000,
              pool_idle_timeout: nil
            ) do

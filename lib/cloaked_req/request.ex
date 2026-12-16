@@ -3,7 +3,7 @@ defmodule CloakedReq.Request do
   Converts a `Req.Request` into the metadata map and body expected by the Rust NIF.
 
   Validates and normalizes all adapter options (impersonate, timeouts, proxy,
-  body size, TLS verification). The metadata map is passed to `CloakedReq.Native`;
+  body size, TLS verification and trust anchors). The metadata map is passed to `CloakedReq.Native`;
   the body is passed as a raw binary.
   """
 
@@ -13,6 +13,7 @@ defmodule CloakedReq.Request do
 
   @default_max_body_size 10_485_760
   @default_connect_timeout 30_000
+  @max_cacertfile_size 1_048_576
   @supported_connect_options [:timeout, :proxy, :proxy_headers]
 
   @doc """
@@ -111,14 +112,15 @@ defmodule CloakedReq.Request do
   end
 
   # The options that shape the fingerprint: the profile, whether its default
-  # headers are sent, the header order, and TLS verification.
+  # headers are sent, the header order, and TLS verification and trust.
   @spec normalize_client_options(Req.Request.t()) ::
           {:ok,
            %{
              emulation: nil | String.t(),
              default_headers: boolean(),
              header_order: nil | [String.t()],
-             insecure_skip_verify: boolean()
+             insecure_skip_verify: boolean(),
+             ca_certs: nil | [binary()]
            }}
           | {:error, Error.t()}
   defp normalize_client_options(request) do
@@ -126,16 +128,178 @@ defmodule CloakedReq.Request do
          {:ok, default_headers} <- normalize_default_headers(get_option(request, :default_headers, true)),
          {:ok, header_order} <- normalize_header_order(get_option(request, :header_order)),
          {:ok, insecure_skip_verify} <-
-           normalize_insecure_skip_verify(get_option(request, :insecure_skip_verify, false)) do
+           normalize_insecure_skip_verify(get_option(request, :insecure_skip_verify, false)),
+         {:ok, ca_certs} <- normalize_request_cacertfile(request, insecure_skip_verify) do
       {:ok,
        %{
          emulation: emulation,
          default_headers: default_headers,
          header_order: header_order,
-         insecure_skip_verify: insecure_skip_verify
+         insecure_skip_verify: insecure_skip_verify,
+         ca_certs: ca_certs
        }}
     end
   end
+
+  # A pool fixes its trust store when it is built, so a request-level file would be
+  # ignored there. Reject the mix instead of trusting different roots than asked.
+  @spec normalize_request_cacertfile(Req.Request.t(), boolean()) :: {:ok, nil | [binary()]} | {:error, Error.t()}
+  defp normalize_request_cacertfile(request, insecure_skip_verify) do
+    case get_option(request, :cacertfile) do
+      nil ->
+        {:ok, nil}
+
+      path ->
+        if get_option(request, :pool) do
+          {:error,
+           Error.new(
+             :invalid_request,
+             "cacertfile cannot be combined with pool; build the pool with cacertfile instead"
+           )}
+        else
+          normalize_cacertfile(path, insecure_skip_verify)
+        end
+    end
+  end
+
+  @doc """
+  Reads a PEM file of trust anchors and returns its certificates as DER binaries.
+
+  Shared by the request bridge and `CloakedReq.Pool`. Returns `{:ok, nil}` for
+  no file. The path must name a regular file of at most 1 MiB that holds one or
+  more `CERTIFICATE` blocks and nothing else but whitespace. The path is
+  trusted local configuration and must never come from remote input. Any other content,
+  such as a private key, explanatory text, or a damaged block, is an error, so
+  the trust set is exactly the certificates in the file.
+  `insecure_skip_verify: true` disables the verification the file is for, so
+  the two cannot be combined. Error details never include the path.
+  """
+  @spec normalize_cacertfile(term(), boolean()) :: {:ok, nil | [binary()]} | {:error, Error.t()}
+  def normalize_cacertfile(nil, _insecure_skip_verify), do: {:ok, nil}
+
+  def normalize_cacertfile(_path, true) do
+    {:error, Error.new(:invalid_request, "cacertfile cannot be combined with insecure_skip_verify: true")}
+  end
+
+  def normalize_cacertfile(path, false) when is_binary(path) and path != "" do
+    with {:ok, pem} <- read_cacertfile(path) do
+      decode_ca_certs(pem)
+    end
+  end
+
+  def normalize_cacertfile(_path, _insecure_skip_verify) do
+    {:error, Error.new(:invalid_request, "cacertfile must be a non-empty path string")}
+  end
+
+  # Opening a FIFO blocks until a writer appears and a device can be endless,
+  # so only a regular file is opened. The open handle must still be that file,
+  # and the read stops one byte past the limit. Sobelow flags the open as path
+  # traversal: reading the configured path is the option's purpose, and the
+  # documentation requires trusted local configuration, never remote input.
+  @spec read_cacertfile(String.t()) :: {:ok, binary()} | {:error, Error.t()}
+  # sobelow_skip ["Traversal.FileModule"]
+  defp read_cacertfile(path) do
+    with {:ok, %File.Stat{type: :regular} = stat} <- stat_cacertfile(path),
+         {:ok, data} <- File.open(path, [:read, :binary], &read_opened_cacertfile(&1, stat)) do
+      data
+    else
+      {:ok, %File.Stat{}} -> {:error, Error.new(:invalid_request, "cacertfile must be a regular file")}
+      {:error, reason} -> cacertfile_read_error(reason)
+    end
+  end
+
+  @spec stat_cacertfile(String.t()) :: {:ok, File.Stat.t()} | {:error, term()}
+  defp stat_cacertfile(path) do
+    File.stat(path)
+  rescue
+    # A path with a NUL byte.
+    ArgumentError -> {:error, :einval}
+  end
+
+  @spec read_opened_cacertfile(File.io_device(), File.Stat.t()) :: {:ok, binary()} | {:error, Error.t()}
+  defp read_opened_cacertfile(device, stat) do
+    with {:ok, info} <- :file.read_file_info(device),
+         :ok <- check_same_file(File.Stat.from_record(info), stat),
+         data when is_binary(data) <- IO.binread(device, @max_cacertfile_size + 1) do
+      if byte_size(data) > @max_cacertfile_size do
+        {:error, Error.new(:invalid_request, "cacertfile exceeds the size limit", %{"limit" => @max_cacertfile_size})}
+      else
+        {:ok, data}
+      end
+    else
+      :eof -> {:ok, ""}
+      {:error, %Error{}} = error -> error
+      {:error, reason} -> cacertfile_read_error(reason)
+    end
+  end
+
+  # The path can be replaced between the stat and the open.
+  @spec check_same_file(File.Stat.t(), File.Stat.t()) :: :ok | {:error, Error.t()}
+  defp check_same_file(%File.Stat{type: :regular, inode: inode, major_device: device}, %File.Stat{
+         inode: inode,
+         major_device: device
+       }), do: :ok
+
+  defp check_same_file(_opened, _stat) do
+    {:error, Error.new(:invalid_request, "cacertfile changed while it was opened")}
+  end
+
+  @spec cacertfile_read_error(term()) :: {:error, Error.t()}
+  defp cacertfile_read_error(reason) do
+    {:error, Error.new(:invalid_request, "cacertfile cannot be read", %{"reason" => inspect(reason)})}
+  end
+
+  @pem_certificate ~r/-----BEGIN CERTIFICATE-----\r?\n([A-Za-z0-9+\/=\r\n]*?)-----END CERTIFICATE-----/
+  @pem_whitespace ~r/\A[ \t\r\n]*\z/
+
+  # A strict reading of RFC 7468: complete CERTIFICATE blocks, whitespace
+  # between them, and nothing else. The NIF then parses each DER certificate
+  # and fails on any that does not parse.
+  @spec decode_ca_certs(binary()) :: {:ok, [binary()]} | {:error, Error.t()}
+  defp decode_ca_certs(pem) do
+    bodies = Regex.scan(@pem_certificate, pem, capture: :all_but_first)
+    rest = Regex.replace(@pem_certificate, pem, "")
+
+    cond do
+      not Regex.match?(@pem_whitespace, rest) ->
+        {:error, Error.new(:invalid_request, "cacertfile must contain only PEM certificates")}
+
+      bodies == [] ->
+        {:error, Error.new(:invalid_request, "cacertfile contains no PEM certificates")}
+
+      true ->
+        decode_pem_bodies(bodies)
+    end
+  end
+
+  @spec decode_pem_bodies([[binary()]], [binary()]) :: {:ok, [binary()]} | {:error, Error.t()}
+  defp decode_pem_bodies(bodies, ders \\ [])
+  defp decode_pem_bodies([], ders), do: {:ok, Enum.reverse(ders)}
+
+  defp decode_pem_bodies([[body] | bodies], ders) do
+    with {:ok, der} <- body |> String.replace(["\r", "\n"], "") |> Base.decode64(),
+         true <- der_sequence?(der) do
+      decode_pem_bodies(bodies, [der | ders])
+    else
+      _invalid -> {:error, Error.new(:invalid_request, "cacertfile contains an invalid PEM certificate")}
+    end
+  end
+
+  # One DER SEQUENCE with no trailing bytes: a certificate parser reads the
+  # first element and would ignore anything after it.
+  @spec der_sequence?(binary()) :: boolean()
+  defp der_sequence?(<<0x30, length, content::binary>>) when length < 0x80, do: byte_size(content) == length
+
+  defp der_sequence?(<<0x30, prefix, rest::binary>>) when prefix in 0x81..0x83 do
+    size = prefix - 0x80
+
+    case rest do
+      <<length::size(^size)-unit(8), content::binary>> when length >= 0x80 -> byte_size(content) == length
+      _short -> false
+    end
+  end
+
+  defp der_sequence?(_der), do: false
 
   @spec normalize_default_headers(term()) :: {:ok, boolean()} | {:error, Error.t()}
   defp normalize_default_headers(value) when is_boolean(value), do: {:ok, value}

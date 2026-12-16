@@ -14,13 +14,14 @@ use error::NativeError;
 use futures_util::future::{AbortHandle, Abortable};
 use futures_util::{FutureExt, StreamExt};
 use lru::LruCache;
-use request::{NativePoolConfig, NativeProxyConfig, NativeRequest};
+use request::{DerCertificate, NativePoolConfig, NativeProxyConfig, NativeRequest};
 use response::{NativeResponseMeta, RawHeaderValue};
 use rustler::types::binary::{Binary, NewBinary};
 use rustler::{Encoder, Env, LocalPid, Monitor, OwnedEnv, ResourceArc, Term};
 use serde_json::{Value, json};
 use wreq::cookie::{CookieStore, Cookies, Jar};
 use wreq::header::{HeaderMap, HeaderName, HeaderValue, OrigHeaderMap};
+use wreq::tls::trust::CertStore;
 use wreq::{Client, Method, Proxy, Uri, Version};
 use wreq_util::Profile;
 
@@ -40,7 +41,8 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 /// Cache key for a built `Client`. Proxy and source IP are applied per request
 /// (wreq's connection pool keys on both, so connections are never shared across
 /// them), so they stay out of the key. What remains is bounded by an LRU because
-/// `connect_timeout_ms` is caller-controlled.
+/// `connect_timeout_ms` is caller-controlled. A client with private trust
+/// anchors never enters the cache, so the key holds no trust store.
 type ClientKey = (Option<String>, bool, u64);
 
 const CLIENT_CACHE_CAP: usize = 128;
@@ -119,7 +121,13 @@ fn get_or_build_client(
 
     // Build with no lock held so a slow Client::build() never blocks other
     // cache users. A racing duplicate build is harmless: the loser is dropped.
-    let client = build_client(emulation, insecure_skip_verify, connect_timeout_ms, None)?;
+    let client = build_client(
+        emulation,
+        insecure_skip_verify,
+        None,
+        connect_timeout_ms,
+        None,
+    )?;
 
     let mut cache = CLIENT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = cache.get(&key) {
@@ -132,9 +140,19 @@ fn get_or_build_client(
 fn build_client(
     emulation: Option<&str>,
     insecure_skip_verify: bool,
+    ca_certs: Option<&[DerCertificate]>,
     connect_timeout_ms: u64,
     pool_idle_timeout_ms: Option<u64>,
 ) -> Result<Client, NativeError> {
+    // Private roots with verification off would trust anything; refuse the mix.
+    if insecure_skip_verify && ca_certs.is_some() {
+        return Err(NativeError::new(
+            "invalid_request",
+            "cacertfile cannot be combined with insecure_skip_verify",
+            json!({}),
+        ));
+    }
+
     let mut builder = Client::builder()
         .pool_max_idle_per_host(20)
         .connect_timeout(Duration::from_millis(connect_timeout_ms));
@@ -160,6 +178,11 @@ fn build_client(
         builder = builder.tls_cert_verification(false);
     }
 
+    // Replaces the default roots. Chain and hostname verification stay on.
+    if let Some(certs) = ca_certs {
+        builder = builder.tls_cert_store(build_cert_store(certs)?);
+    }
+
     builder.build().map_err(|reason| {
         NativeError::new(
             "transport_error",
@@ -167,6 +190,33 @@ fn build_client(
             json!({"reason": reason.to_string(), "debug": format!("{reason:?}")}),
         )
     })
+}
+
+/// Builds a store that holds only the given trust anchors. Every certificate
+/// must parse: wreq's bulk constructors skip one that does not, which would
+/// leave a quietly smaller trust set.
+fn build_cert_store(certs: &[DerCertificate]) -> Result<CertStore, NativeError> {
+    if certs.is_empty() {
+        return Err(NativeError::new(
+            "invalid_request",
+            "cacertfile contains no certificates",
+            json!({}),
+        ));
+    }
+
+    certs
+        .iter()
+        .fold(CertStore::builder(), |builder, cert| {
+            builder.add_der_cert(cert.0.as_slice())
+        })
+        .build()
+        .map_err(|reason| {
+            NativeError::new(
+                "invalid_request",
+                "invalid cacertfile certificate",
+                json!({"reason": reason.to_string()}),
+            )
+        })
 }
 
 fn build_proxy(proxy_config: &NativeProxyConfig) -> Result<Proxy, NativeError> {
@@ -220,6 +270,7 @@ fn nif_new_pool<'a>(env: Env<'a>, config: NativePoolConfig) -> Term<'a> {
     build_client(
         config.emulation.as_deref(),
         config.insecure_skip_verify,
+        config.ca_certs.as_deref(),
         config.connect_timeout_ms,
         config.pool_idle_timeout_ms,
     )
@@ -359,20 +410,41 @@ async fn read_body_with_limit(
     Ok(chunks)
 }
 
+/// Picks the client for a request: the pool's, a dedicated one for private
+/// roots, or one from the shared cache.
+fn request_client(request: &NativeRequest, pool: Option<&Client>) -> Result<Client, NativeError> {
+    match (pool, request.ca_certs.as_deref()) {
+        // The pool's client fixes its trust store, so request roots would be ignored.
+        (Some(_), Some(_)) => Err(NativeError::new(
+            "invalid_request",
+            "cacertfile cannot be combined with pool",
+            json!({}),
+        )),
+        (Some(client), None) => Ok(client.clone()),
+        // A client with private roots serves this request alone and never enters
+        // the shared cache, so its trust cannot reach a request without them.
+        (None, Some(certs)) => build_client(
+            request.emulation.as_deref(),
+            request.insecure_skip_verify,
+            Some(certs),
+            request.connect_timeout_ms,
+            None,
+        ),
+        (None, None) => get_or_build_client(
+            request.emulation.as_deref(),
+            request.insecure_skip_verify,
+            request.connect_timeout_ms,
+        ),
+    }
+}
+
 async fn execute_request_async(
     request: NativeRequest,
     body: Option<Vec<u8>>,
     cookie_jar: Option<ResourceArc<CookieJarResource>>,
     pool: Option<ResourceArc<ClientResource>>,
 ) -> Result<(NativeResponseMeta, Vec<Bytes>), NativeError> {
-    let client = match &pool {
-        Some(p) => p.client.clone(),
-        None => get_or_build_client(
-            request.emulation.as_deref(),
-            request.insecure_skip_verify,
-            request.connect_timeout_ms,
-        )?,
-    };
+    let client = request_client(&request, pool.as_ref().map(|p| &p.client))?;
 
     let method = Method::from_bytes(request.method.as_bytes()).map_err(|reason| {
         NativeError::new(
@@ -636,6 +708,7 @@ mod tests {
             emulation: None,
             default_headers: true,
             insecure_skip_verify: false,
+            ca_certs: None,
             max_body_size_bytes: None,
             local_address: None,
         }
@@ -912,6 +985,7 @@ mod tests {
             emulation: Some("chrome_136".to_string()),
             default_headers: true,
             insecure_skip_verify: false,
+            ca_certs: None,
             max_body_size_bytes: None,
             local_address: None,
         };
@@ -1080,7 +1154,7 @@ mod tests {
         // distinct values than the cap and confirm the LRU never grows past it,
         // so a malicious or accidental rotation cannot leak Clients forever.
         for i in 0..(CLIENT_CACHE_CAP + 50) {
-            let _ = build_client(None, false, 900_000 + i as u64, None).map(|client| {
+            let _ = build_client(None, false, None, 900_000 + i as u64, None).map(|client| {
                 let mut cache = CLIENT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 cache.put((None, false, 900_000 + i as u64), client);
             });
@@ -1103,13 +1177,56 @@ mod tests {
 
     #[test]
     fn build_client_accepts_pool_idle_timeout() {
-        let result = build_client(Some("chrome_136"), false, 30_000, Some(5_000));
+        let result = build_client(Some("chrome_136"), false, None, 30_000, Some(5_000));
         assert!(result.is_ok(), "pool client with idle timeout should build");
     }
 
     #[test]
+    fn build_client_rejects_cacertfile_with_insecure_skip_verify() {
+        let certs = [DerCertificate(b"not a certificate".to_vec())];
+        let err = build_client(None, true, Some(&certs), 30_000, None)
+            .map(drop)
+            .expect_err("expected error");
+        assert_eq!(err.type_name, "invalid_request");
+        assert_eq!(
+            err.message,
+            "cacertfile cannot be combined with insecure_skip_verify"
+        );
+    }
+
+    #[test]
+    fn build_cert_store_rejects_an_empty_list() {
+        let err = build_cert_store(&[]).map(drop).expect_err("expected error");
+        assert_eq!(err.type_name, "invalid_request");
+        assert_eq!(err.message, "cacertfile contains no certificates");
+    }
+
+    #[test]
+    fn build_cert_store_rejects_invalid_der() {
+        let certs = [DerCertificate(b"not a certificate".to_vec())];
+        let err = build_cert_store(&certs)
+            .map(drop)
+            .expect_err("expected error");
+        assert_eq!(err.type_name, "invalid_request");
+        assert_eq!(err.message, "invalid cacertfile certificate");
+    }
+
+    #[test]
+    fn rejects_request_ca_certs_with_a_pool() {
+        let pool = build_client(None, false, None, 30_000, None).expect("client should build");
+        let mut request = base_request();
+        request.ca_certs = Some(vec![DerCertificate(b"unused".to_vec())]);
+
+        let err = request_client(&request, Some(&pool))
+            .map(drop)
+            .expect_err("expected error");
+        assert_eq!(err.type_name, "invalid_request");
+        assert_eq!(err.message, "cacertfile cannot be combined with pool");
+    }
+
+    #[test]
     fn build_client_rejects_unknown_emulation_profile() {
-        let result = build_client(Some("unknown_browser"), false, 30_000, None);
+        let result = build_client(Some("unknown_browser"), false, None, 30_000, None);
         let err = result.map(drop).expect_err("expected error");
         assert_eq!(err.type_name, "invalid_request");
         assert_eq!(err.message, "unknown emulation profile");

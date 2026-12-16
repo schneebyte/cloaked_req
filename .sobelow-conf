@@ -2,5 +2,6 @@
   verbose: true,
   private: true,
   exit: "low",
+  skip: true,
   ignore: ["Config.Headers", "Config.HTTPS"]
 ]
