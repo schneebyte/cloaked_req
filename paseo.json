@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "test": { "command": "task test" },
+    "test-unit": { "command": "task test:unit" },
+    "test-external": { "command": "task test:external" },
+    "fix": { "command": "task fix" },
+    "check": { "command": "task check" }
+  }
+}
